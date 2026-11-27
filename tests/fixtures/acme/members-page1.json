@@ -1,0 +1,74 @@
+[
+  {
+    "login": "alice",
+    "id": 1001,
+    "node_id": "MDQ6VXNlcjEw01",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1001?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/alice",
+    "html_url": "https://github.com/alice",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "bob",
+    "id": 1002,
+    "node_id": "MDQ6VXNlcjEw02",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/bob",
+    "html_url": "https://github.com/bob",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "carol",
+    "id": 1003,
+    "node_id": "MDQ6VXNlcjEw03",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1003?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/carol",
+    "html_url": "https://github.com/carol",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "dave",
+    "id": 1004,
+    "node_id": "MDQ6VXNlcjEw04",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1004?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/dave",
+    "html_url": "https://github.com/dave",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "erin",
+    "id": 1005,
+    "node_id": "MDQ6VXNlcjEw05",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1005?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/erin",
+    "html_url": "https://github.com/erin",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "frank",
+    "id": 1006,
+    "node_id": "MDQ6VXNlcjEw06",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1006?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/frank",
+    "html_url": "https://github.com/frank",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  }
+]
