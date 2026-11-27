@@ -41,6 +41,11 @@ KEY_FAMILIES = {
     "ecdsa-sha2-nistp521": "ecdsa",
     "sk-ssh-ed25519@openssh.com": "sk-ed25519",
     "sk-ecdsa-sha2-nistp256@openssh.com": "sk-ecdsa",
+    # ML-DSA (FIPS 204), per draft-sfluhrer-ssh-mldsa. Early drafts omitted the hyphen.
+    "ssh-mldsa-65": "mldsa-65",
+    "ssh-mldsa65": "mldsa-65",
+    "ssh-mldsa-87": "mldsa-87",
+    "ssh-mldsa87": "mldsa-87",
 }
 
 FIXED_BITS = {"ed25519": 256, "sk-ed25519": 256, "ed448": 448}
@@ -56,6 +61,8 @@ KEY_SCORES = {
     "ed448": ("STRONG", 85, "modern signature scheme, higher security level than Ed25519"),
     "sk-ecdsa": ("STRONG", 85, "hardware-backed; private key never leaves the security key"),
     "sk-ed25519": ("BEST", 100, "hardware-backed Ed25519"),
+    "mldsa-65": ("STRONG", 90, "post-quantum ML-DSA, NIST security category 3"),
+    "mldsa-87": ("STRONG", 95, "post-quantum ML-DSA, NIST security category 5"),
 }
 UNKNOWN_SCORE = ("UNKNOWN", None, "unrecognised key type; review manually")
 

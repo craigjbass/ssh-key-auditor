@@ -58,5 +58,29 @@
     "type": "User",
     "user_view_type": "public",
     "site_admin": false
+  },
+  {
+    "login": "oscar",
+    "id": 1012,
+    "node_id": "MDQ6VXNlcjEw12",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1012?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/oscar",
+    "html_url": "https://github.com/oscar",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  {
+    "login": "peggy",
+    "id": 1013,
+    "node_id": "MDQ6VXNlcjEw13",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1013?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/peggy",
+    "html_url": "https://github.com/peggy",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
   }
 ]

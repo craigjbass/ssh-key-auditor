@@ -53,6 +53,13 @@ class ParseKeysTest(unittest.TestCase):
         k = self.one("sk-ssh-ed25519@openssh.com AAAA")
         self.assertEqual((k["family"], k["bits"]), ("sk-ed25519", 256))
 
+    def test_mldsa_both_spellings(self):
+        for wire, family in [("ssh-mldsa-65", "mldsa-65"), ("ssh-mldsa65", "mldsa-65"),
+                             ("ssh-mldsa-87", "mldsa-87"), ("ssh-mldsa87", "mldsa-87")]:
+            k = self.one(wire + " AAAA")
+            self.assertEqual((k["family"], k["bits"]), (family, None))
+            self.assertEqual(kf.key_label(k), family)
+
     def test_unknown_type_passthrough(self):
         k = self.one("ssh-future-thing AAAA")
         self.assertEqual((k["family"], k["bits"]), ("ssh-future-thing", None))
@@ -139,6 +146,9 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(self.key(ECDSA_384)["rating"], "ACCEPTABLE")
         self.assertEqual(self.key(ED25519)["rating"], "STRONG")
         self.assertEqual(self.key("sk-ssh-ed25519@openssh.com AAAA")["rating"], "BEST")
+        self.assertEqual(self.key("ssh-mldsa-65 AAAA")["score"], 90)
+        self.assertEqual(self.key("ssh-mldsa-87 AAAA")["score"], 95)
+        self.assertEqual(self.key("ssh-mldsa-87 AAAA")["rating"], "STRONG")
         unknown = self.key("ssh-future-thing AAAA")
         self.assertEqual((unknown["rating"], unknown["score"]), ("UNKNOWN", None))
 

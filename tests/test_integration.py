@@ -23,6 +23,8 @@ EXPECTED = {
     "ivan":    ("UNKNOWN",    None,  "REVIEW"),   # unrecognised type + ed25519
     "judy":    (None,         None,  "ERROR"),    # .keys 404s
     "mallory": ("ACCEPTABLE", 60,    "ok"),       # ecdsa-521, served after one 429
+    "oscar":   ("STRONG",     90,    "ok"),       # ssh-mldsa-65
+    "peggy":   ("STRONG",     95,    "ok"),       # ssh-mldsa87 (early-draft spelling)
 }
 
 
@@ -57,14 +59,17 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         self.assertEqual(rows["erin"]["keys"], ["ecdsa-256", "ecdsa-384"])
         self.assertEqual(rows["dave"]["keys"], ["dsa-1024"])
         self.assertEqual(rows["grace"]["keys"], ["sk-ecdsa-256", "ed25519-256"])
-        self.assertEqual(rows["ivan"]["key_details"][0]["type"], "ssh-mldsa65@example.com")
+        self.assertEqual(rows["ivan"]["key_details"][0]["type"], "ssh-futuresig@example.com")
         self.assertEqual(rows["judy"]["error"], "HTTP 404")
+        self.assertEqual(rows["oscar"]["keys"], ["mldsa-65"])
+        self.assertEqual(rows["peggy"]["keys"], ["mldsa-87"])
+        self.assertEqual(rows["peggy"]["key_details"][0]["type"], "ssh-mldsa87")
 
     def test_progress_on_stderr(self):
         _, out, err = self.run_cli()
         self.assertIn("retrying mallory in 0s (HTTP 429)", err)
-        self.assertRegex(err, r"\[11/11\] 100%")
-        self.assertIn("Fetched keys for 11 member(s) in 0s, 1 retry, 1 error(s).", err)
+        self.assertRegex(err, r"\[13/13\] 100%")
+        self.assertIn("Fetched keys for 13 member(s) in 0s, 1 retry, 1 error(s).", err)
         self.assertNotIn("\r", err)       # captured stderr is not a TTY
         self.assertNotIn("retrying", out)  # progress never pollutes stdout
 
@@ -72,8 +77,8 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, _, err = self.run_cli("--quiet")
         self.assertNotIn("retrying", err)
         self.assertNotIn("Fetched keys", err)
-        self.assertNotRegex(err, r"\[\s*\d+/11\]")
-        self.assertIn("Auditing 11 members of 'acme'", err)
+        self.assertNotRegex(err, r"\[\s*\d+/13\]")
+        self.assertIn("Auditing 13 members of 'acme'", err)
         self.assertIn("3 member(s) failing", err)
 
     def test_results_keep_member_order(self):
@@ -83,7 +88,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
 
     def test_summary_on_stderr(self):
         _, _, err = self.run_cli()
-        self.assertIn("Auditing 11 members of 'acme'", err)
+        self.assertIn("Auditing 13 members of 'acme'", err)
         self.assertRegex(err, r"BROKEN\s+3\n")
         self.assertRegex(err, r"ACCEPTABLE\s+2\n")
         self.assertRegex(err, r"no keys\s+1\n")
@@ -105,7 +110,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         for _, headers in self.gh.requests_to(r"^/orgs/"):
             self.assertEqual(headers.get("Authorization"), "Bearer test-token")
         key_requests = self.gh.requests_to(r"\.keys$")
-        self.assertEqual(len({p for p, _ in key_requests}), 11)
+        self.assertEqual(len({p for p, _ in key_requests}), 13)
         for _, headers in key_requests:
             self.assertNotIn("Authorization", headers)
 
@@ -148,13 +153,14 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, out, _ = self.run_cli("--sort", "score")
         users = [line.split()[0] for line in out.splitlines()[2:]]
         self.assertEqual(users, ["bob", "carol", "dave", "ivan", "erin", "mallory",
-                                 "alice", "grace", "frank", "heidi", "judy"])
+                                 "alice", "grace", "oscar", "peggy", "frank",
+                                 "heidi", "judy"])
         self.assertIn("ERROR (HTTP 404)", out)
 
     def test_csv(self):
         _, out, _ = self.run_cli("--format", "csv")
         rows = {r["user"]: r for r in csv.DictReader(io.StringIO(out))}
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 13)
         self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("0", "BROKEN"))
         self.assertEqual(rows["bob"]["keys"], "rsa-4096;ed25519-256")
 

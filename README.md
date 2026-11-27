@@ -26,7 +26,14 @@ Each key gets a score from 0 to 100. A member's score is the score of their
 | `ed25519`    |    80 | STRONG     | modern, misuse-resistant                                 |
 | `ed448`      |    85 | STRONG     | modern, higher security level than Ed25519               |
 | `sk-ecdsa`   |    85 | STRONG     | hardware-backed; private key never leaves the device     |
+| `mldsa-65`   |    90 | STRONG     | post-quantum ML-DSA (FIPS 204), NIST category 3          |
+| `mldsa-87`   |    95 | STRONG     | post-quantum ML-DSA (FIPS 204), NIST category 5          |
 | `sk-ed25519` |   100 | BEST       | hardware-backed Ed25519                                  |
+
+ML-DSA keys are recognised by the names in the IETF draft
+`draft-sfluhrer-ssh-mldsa` (`ssh-mldsa-65`, `ssh-mldsa-87`), and by the
+unhyphenated names from early revisions of that draft (`ssh-mldsa65`, `ssh-mldsa87`).
+ML-DSA has no key size in bits, so the label shows the parameter set instead (`mldsa-65`).
 | other        |     - | UNKNOWN    | unrecognised type: status `REVIEW`, check by hand        |
 
 The table is `KEY_SCORES` in `ssh_key_auditor.py`. Edit it to match your policy.
