@@ -11,20 +11,22 @@ import ssh_key_auditor
 from tests.fake_github import FakeGitHub
 
 EXPECTED = {
+    # Default --fail-below 1: only BROKEN (factoring-based / weak) keys fail.
     # user:    (rating,       score, status)
-    "alice":   ("STRONG",     80,    "ok"),
+    "alice":   ("CLASSICAL",  70,    "ok"),       # ed25519
     "bob":     ("BROKEN",     0,     "FAIL"),     # rsa-4096 + ed25519: RSA broken at any size
     "carol":   ("BROKEN",     0,     "FAIL"),     # rsa-2048
     "dave":    ("BROKEN",     0,     "FAIL"),     # dsa-1024
-    "erin":    ("ACCEPTABLE", 60,    "ok"),       # ecdsa-256 + ecdsa-384
-    "frank":   ("BEST",       100,   "ok"),       # sk-ed25519
-    "grace":   ("STRONG",     80,    "ok"),       # sk-ecdsa (85) + ed25519 (80)
+    "erin":    ("CLASSICAL",  60,    "ok"),       # ecdsa-256 + ecdsa-384
+    "frank":   ("CLASSICAL",  80,    "ok"),       # sk-ed25519
+    "grace":   ("CLASSICAL",  70,    "ok"),       # sk-ecdsa (70) + ed25519 (70)
     "heidi":   (None,         None,  "no keys"),
-    "ivan":    ("UNKNOWN",    None,  "REVIEW"),   # unrecognised type + ed25519
+    "ivan":    ("UNKNOWN",    None,  "REVIEW"),   # unrecognised type + passing ed25519
     "judy":    (None,         None,  "ERROR"),    # .keys 404s
-    "mallory": ("ACCEPTABLE", 60,    "ok"),       # ecdsa-521, served after one 429
-    "oscar":   ("STRONG",     90,    "ok"),       # ssh-mldsa-65
-    "peggy":   ("STRONG",     95,    "ok"),       # ssh-mldsa87 (early-draft spelling)
+    "mallory": ("CLASSICAL",  60,    "ok"),       # ecdsa-521, served after one 429
+    "oscar":   ("PQC",        95,    "ok"),       # ssh-mldsa-65
+    "peggy":   ("PQC",        100,   "ok"),       # ssh-mldsa87 (early-draft spelling)
+    "trent":   ("PQC",        90,    "ok"),       # hybrid mldsa44-ed25519 from ssh-keygen
 }
 
 
@@ -64,12 +66,13 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         self.assertEqual(rows["oscar"]["keys"], ["mldsa-65"])
         self.assertEqual(rows["peggy"]["keys"], ["mldsa-87"])
         self.assertEqual(rows["peggy"]["key_details"][0]["type"], "ssh-mldsa87")
+        self.assertEqual(rows["trent"]["keys"], ["mldsa44-ed25519"])
 
     def test_progress_on_stderr(self):
         _, out, err = self.run_cli()
         self.assertIn("retrying mallory in 0s (HTTP 429)", err)
-        self.assertRegex(err, r"\[13/13\] 100%")
-        self.assertIn("Fetched keys for 13 member(s) in 0s, 1 retry, 1 error(s).", err)
+        self.assertRegex(err, r"\[14/14\] 100%")
+        self.assertIn("Fetched keys for 14 member(s) in 0s, 1 retry, 1 error(s).", err)
         self.assertNotIn("\r", err)       # captured stderr is not a TTY
         self.assertNotIn("retrying", out)  # progress never pollutes stdout
 
@@ -77,8 +80,8 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, _, err = self.run_cli("--quiet")
         self.assertNotIn("retrying", err)
         self.assertNotIn("Fetched keys", err)
-        self.assertNotRegex(err, r"\[\s*\d+/13\]")
-        self.assertIn("Auditing 13 members of 'acme'", err)
+        self.assertNotRegex(err, r"\[\s*\d+/14\]")
+        self.assertIn("Auditing 14 members of 'acme'", err)
         self.assertIn("3 member(s) failing", err)
 
     def test_results_keep_member_order(self):
@@ -88,11 +91,13 @@ class CliAgainstFakeGitHub(unittest.TestCase):
 
     def test_summary_on_stderr(self):
         _, _, err = self.run_cli()
-        self.assertIn("Auditing 13 members of 'acme'", err)
+        self.assertIn("Auditing 14 members of 'acme'", err)
         self.assertRegex(err, r"BROKEN\s+3\n")
-        self.assertRegex(err, r"ACCEPTABLE\s+2\n")
+        self.assertRegex(err, r"CLASSICAL\s+5\n")
+        self.assertRegex(err, r"PQC\s+3\n")
         self.assertRegex(err, r"no keys\s+1\n")
-        self.assertIn("3 member(s) failing: weakest key scores below 1.", err)
+        self.assertIn("3 member(s) failing: a key scores below 1.", err)
+        self.assertIn("PQC-ready: 3 of 12 member(s) with keys.", err)
         self.assertIn("1 error(s).", err)
 
     # --- HTTP behaviour -------------------------------------------------- #
@@ -110,7 +115,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         for _, headers in self.gh.requests_to(r"^/orgs/"):
             self.assertEqual(headers.get("Authorization"), "Bearer test-token")
         key_requests = self.gh.requests_to(r"\.keys$")
-        self.assertEqual(len({p for p, _ in key_requests}), 13)
+        self.assertEqual(len({p for p, _ in key_requests}), 14)
         for _, headers in key_requests:
             self.assertNotIn("Authorization", headers)
 
@@ -131,10 +136,17 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("audit incomplete; 1 member(s) could not be checked", err)
 
-    def test_higher_threshold_fails_more_members(self):
-        code, rows, err = self.run_json("--fail-below", "70", "--matches-only")
+    def test_default_fails_only_broken(self):
+        code, rows, _ = self.run_json("--matches-only")
         self.assertEqual(code, 1)
-        self.assertEqual(sorted(rows), ["bob", "carol", "dave", "erin", "mallory"])
+        self.assertEqual(sorted(rows), ["bob", "carol", "dave"])
+
+    def test_pqc_readiness_threshold(self):
+        code, rows, _ = self.run_json("--fail-below", "90")
+        self.assertEqual(code, 1)
+        failing = sorted(u for u, r in rows.items() if r["status"] == "FAIL")
+        self.assertEqual(failing, ["alice", "bob", "carol", "dave", "erin", "frank",
+                                   "grace", "ivan", "mallory"])
 
     # --- type rules ------------------------------------------------------ #
 
@@ -153,14 +165,14 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, out, _ = self.run_cli("--sort", "score")
         users = [line.split()[0] for line in out.splitlines()[2:]]
         self.assertEqual(users, ["bob", "carol", "dave", "ivan", "erin", "mallory",
-                                 "alice", "grace", "oscar", "peggy", "frank",
-                                 "heidi", "judy"])
+                                 "alice", "grace", "frank", "trent", "oscar",
+                                 "peggy", "heidi", "judy"])
         self.assertIn("ERROR (HTTP 404)", out)
 
     def test_csv(self):
         _, out, _ = self.run_cli("--format", "csv")
         rows = {r["user"]: r for r in csv.DictReader(io.StringIO(out))}
-        self.assertEqual(len(rows), 13)
+        self.assertEqual(len(rows), 14)
         self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("0", "BROKEN"))
         self.assertEqual(rows["bob"]["keys"], "rsa-4096;ed25519-256")
 

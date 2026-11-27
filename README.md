@@ -4,11 +4,27 @@ Audit the public SSH keys of every member of a GitHub organisation, scoring each
 key's safety. Keys come from the public `https://github.com/{username}.keys`
 endpoint. Python 3 stdlib only, no installs.
 
+> [!NOTE]
+> **Threat model.** Scores rest on three assumptions:
+>
+> 1. **Integer factoring is broken.** RSA is treated as broken at any key size.
+> 2. **Elliptic curves are not broken.** ECDSA, Ed25519, Ed448 and the
+>    hardware-backed `sk-` keys are sound today, so they pass.
+> 3. **Post-quantum (PQC) is the destination.** On a large enough quantum
+>    computer, every classical signature, curves included, falls to Shor's
+>    algorithm, which recovers the private key from the public one. Only ML-DSA
+>    (FIPS 204) keys, pure or hybrid, reach the top tier.
+>
+> No such quantum computer exists yet. SSH keys only authenticate, so a future
+> break wouldn't expose past sessions, and OpenSSH 10 already protects sessions
+> with a post-quantum key exchange. The reason to plan the move now is that
+> rotating a whole org's keys takes years.
+
 ```sh
-./ssh_key_auditor.py my-org                          # every member, scored; exit 1 if any BROKEN key
+./ssh_key_auditor.py my-org                          # every member, scored; exit 1 if any key is BROKEN
 ./ssh_key_auditor.py my-org --sort score             # worst first
 ./ssh_key_auditor.py my-org --matches-only           # only failing members
-./ssh_key_auditor.py my-org --fail-below 70          # also fail ECDSA
+./ssh_key_auditor.py my-org --fail-below 90          # PQC readiness: fail anything not PQC
 ./ssh_key_auditor.py my-org -t dsa -t rsa:3072       # flag specific types (see below)
 ./ssh_key_auditor.py my-org --format csv > audit.csv # also: --format json (includes per-key detail)
 ```
@@ -18,36 +34,76 @@ endpoint. Python 3 stdlib only, no installs.
 Each key gets a score from 0 to 100. A member's score is the score of their
 **weakest** key, because any one of their keys grants access.
 
-| family       | score | rating     | why                                                      |
-|--------------|------:|------------|----------------------------------------------------------|
-| `rsa`        |     0 | BROKEN     | RSA is treated as broken at any size                     |
-| `dsa`        |     0 | BROKEN     | limited to 1024 bits, removed from OpenSSH               |
-| `ecdsa`      |    60 | ACCEPTABLE | NIST curve; signatures leak the key if nonces are reused |
-| `ed25519`    |    80 | STRONG     | modern, misuse-resistant                                 |
-| `ed448`      |    85 | STRONG     | modern, higher security level than Ed25519               |
-| `sk-ecdsa`   |    85 | STRONG     | hardware-backed; private key never leaves the device     |
-| `mldsa-65`   |    90 | STRONG     | post-quantum ML-DSA (FIPS 204), NIST category 3          |
-| `mldsa-87`   |    95 | STRONG     | post-quantum ML-DSA (FIPS 204), NIST category 5          |
-| `sk-ed25519` |   100 | BEST       | hardware-backed Ed25519                                  |
+| family            | score | rating    | GitHub | why                                                         |
+|-------------------|------:|-----------|--------|-------------------------------------------------------------|
+| `rsa`             |     0 | BROKEN    | yes¹   | integer factoring assumed broken; any RSA size              |
+| `dsa`             |     0 | BROKEN    | no²    | 1024-bit finite-field DSA; weak and removed from OpenSSH    |
+| `ecdsa`           |    60 | CLASSICAL | yes    | sound curve; NIST curve, leaks the key if nonces repeat     |
+| `sk-ecdsa`        |    70 | CLASSICAL | yes    | sound curve; hardware-backed ECDSA                          |
+| `ed25519`         |    70 | CLASSICAL | yes³   | sound curve; misuse-resistant Ed25519                       |
+| `ed448`           |    75 | CLASSICAL | no     | sound curve; higher security level than Ed25519             |
+| `sk-ed25519`      |    80 | CLASSICAL | yes    | sound curve; hardware-backed, best key GitHub accepts today |
+| `mldsa44-ed25519` |    90 | PQC       | no     | hybrid ML-DSA-44 + Ed25519; safe while either half holds    |
+| `mldsa-65`        |    95 | PQC       | no     | ML-DSA-65, NIST security category 3                         |
+| `mldsa-87`        |   100 | PQC       | no     | ML-DSA-87, NIST security category 5                         |
+| other             |     - | UNKNOWN   | -      | unrecognised type: status `REVIEW`, check by hand           |
 
-ML-DSA keys are recognised by the names in the IETF draft
-`draft-sfluhrer-ssh-mldsa` (`ssh-mldsa-65`, `ssh-mldsa-87`), and by the
-unhyphenated names from early revisions of that draft (`ssh-mldsa65`, `ssh-mldsa87`).
-ML-DSA has no key size in bits, so the label shows the parameter set instead (`mldsa-65`).
-| other        |     - | UNKNOWN    | unrecognised type: status `REVIEW`, check by hand        |
+**GitHub column**: whether github.com accepts the key type for login, as of
+November 2026.
 
-The table is `KEY_SCORES` in `ssh_key_auditor.py`. Edit it to match your policy.
+1. New RSA keys uploaded after 14 October 2026 must be at least 3072 bits. The
+   SHA-1 `ssh-rsa` signature type is removed on 13 January 2027. RSA keys
+   signing with SHA-2 keep working.
+2. DSA keys haven't been accepted since 15 March 2022.
+3. GitHub recommends Ed25519 for new keys.
+
+GitHub's docs don't say which ECDSA curves are accepted. OpenSSH itself has no
+Ed448 support. GitHub's post-quantum support covers only the key exchange, so it
+accepts no PQC key type yet.
+
+Sources: [GitHub docs: checking for existing SSH keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/checking-for-existing-ssh-keys),
+[SSH changes, 2026](https://github.blog/changelog/2026-09-22-security-improvements-for-ssh),
+[Git protocol security, 2021](https://github.blog/security/application-security/improving-git-protocol-security-github/),
+[security keys for SSH](https://github.blog/engineering/platform-security/security-keys-supported-ssh-git-operations/).
+
+DSA isn't factoring-based. It's marked BROKEN on its own merits.
+
+**Two thresholds:**
+- **`--fail-below 1`** (default): the gate for today. Only BROKEN keys fail.
+  Any curve key passes.
+- **`--fail-below 90`**: the PQC readiness check. Anything not PQC fails.
+  The summary always reports progress towards it, e.g.
+  `PQC-ready: 3 of 12 member(s) with keys.`
+
+**PQC key types:**
+- **Hybrid** (`ssh-mldsa44-ed25519@openssh.com`): the one OpenSSH ships today.
+  Create one with `ssh-keygen -t mldsa44-ed25519`.
+- **Pure ML-DSA:** recognised by the names in the IETF draft `draft-sfluhrer-ssh-mldsa`
+  (`ssh-mldsa-65`, `ssh-mldsa-87`), and by the names without a hyphen from that
+  draft's early revisions (`ssh-mldsa65`, `ssh-mldsa87`).
+- **Labels:** ML-DSA has no key size in bits, so the label shows the parameter
+  set instead (`mldsa-65`).
+
+> [!WARNING]
+> **GitHub doesn't accept PQC user keys yet.** As of November 2026, GitHub's
+> post-quantum SSH support covers only the key exchange (`mlkem768x25519-sha256`),
+> which protects session confidentiality, not login. Until GitHub adds ML-DSA
+> keys, nobody on GitHub can be PQC-ready. The best key available is
+> `sk-ssh-ed25519` (score 80).
+
+The table is `KEY_SCORES` in `ssh_key_auditor.py`, and the thresholds are
+`PASS_SCORE` and `PQC_MIN_SCORE`. Edit them to match your policy.
 
 Each member also gets a status:
 
-| status    | meaning                                                         |
-|-----------|-----------------------------------------------------------------|
-| `FAIL`    | weakest key scores below `--fail-below` (default 1, i.e. BROKEN) |
-| `MATCH`   | has a key matching a `-t` rule                                  |
-| `REVIEW`  | has a key of an unrecognised type                               |
-| `ok`      | none of the above                                               |
-| `no keys` | no public SSH keys                                              |
-| `ERROR`   | keys couldn't be fetched (e.g. HTTP 404)                        |
+| status    | meaning                                                                       |
+|-----------|-------------------------------------------------------------------------------|
+| `FAIL`    | has a key scoring below `--fail-below` (default 1: BROKEN keys)               |
+| `MATCH`   | has a key matching a `-t` rule                                                |
+| `REVIEW`  | has a key of an unrecognised type and nothing failing                         |
+| `ok`      | none of the above                                                             |
+| `no keys` | no public SSH keys                                                            |
+| `ERROR`   | keys couldn't be fetched (e.g. HTTP 404)                                      |
 
 ## Type rules (`-t`)
 
@@ -87,7 +143,7 @@ Progress goes to stderr, so it never mixes with table/CSV/JSON on stdout.
 | code | meaning                                                                  |
 |------|--------------------------------------------------------------------------|
 | `0`  | all members pass                                                         |
-| `1`  | a member failed `--fail-below` or matched a `-t` rule                    |
+| `1`  | a member has a key below `--fail-below` (default: any BROKEN key) or matched a `-t` rule |
 | `2`  | audit incomplete: couldn't list members, or some members' keys couldn't be fetched |
 
 ## Tests

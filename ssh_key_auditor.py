@@ -46,6 +46,8 @@ KEY_FAMILIES = {
     "ssh-mldsa65": "mldsa-65",
     "ssh-mldsa-87": "mldsa-87",
     "ssh-mldsa87": "mldsa-87",
+    # Hybrid ML-DSA-44 + Ed25519, as shipped in OpenSSH.
+    "ssh-mldsa44-ed25519@openssh.com": "mldsa44-ed25519",
 }
 
 FIXED_BITS = {"ed25519": 256, "sk-ed25519": 256, "ed448": 448}
@@ -53,21 +55,35 @@ CURVE_BITS = {b"nistp256": 256, b"nistp384": 384, b"nistp521": 521}
 
 # Safety score (0-100) per key family. A member's score is their weakest key,
 # since any one of their keys grants access.
+# Threat model this tool scores against:
+#   * Integer factoring is broken, so RSA is broken at any key size.
+#   * Elliptic curves are not broken: curve keys are sound today.
+#   * Post-quantum (PQC) signatures are the destination. Every classical key,
+#     curves included, would fall to Shor's algorithm on a large enough
+#     quantum computer, so only ML-DSA (FIPS 204) keys reach the top tier.
+# Curve keys pass by default; --fail-below PQC_MIN_SCORE checks PQC readiness.
+PASS_SCORE = 1
+PQC_MIN_SCORE = 90
+
 KEY_SCORES = {
-    "rsa": ("BROKEN", 0, "RSA is treated as broken at any size"),
-    "dsa": ("BROKEN", 0, "DSA is limited to 1024 bits and removed from OpenSSH"),
-    "ecdsa": ("ACCEPTABLE", 60, "NIST curve; signatures leak the key if nonces are reused"),
-    "ed25519": ("STRONG", 80, "modern, misuse-resistant signature scheme"),
-    "ed448": ("STRONG", 85, "modern signature scheme, higher security level than Ed25519"),
-    "sk-ecdsa": ("STRONG", 85, "hardware-backed; private key never leaves the security key"),
-    "sk-ed25519": ("BEST", 100, "hardware-backed Ed25519"),
-    "mldsa-65": ("STRONG", 90, "post-quantum ML-DSA, NIST security category 3"),
-    "mldsa-87": ("STRONG", 95, "post-quantum ML-DSA, NIST security category 5"),
+    # Broken.
+    "rsa": ("BROKEN", 0, "integer factoring assumed broken; any RSA size"),
+    "dsa": ("BROKEN", 0, "1024-bit finite-field DSA; weak and removed from OpenSSH"),
+    # Classical curves: sound today, not the destination.
+    "ecdsa": ("CLASSICAL", 60, "sound curve; NIST curve, leaks the key if nonces are reused"),
+    "sk-ecdsa": ("CLASSICAL", 70, "sound curve; hardware-backed ECDSA"),
+    "ed25519": ("CLASSICAL", 70, "sound curve; misuse-resistant Ed25519"),
+    "ed448": ("CLASSICAL", 75, "sound curve; higher security level than Ed25519"),
+    "sk-ed25519": ("CLASSICAL", 80, "sound curve; hardware-backed Ed25519, best key GitHub accepts"),
+    # Post-quantum: the destination.
+    "mldsa44-ed25519": ("PQC", 90, "hybrid ML-DSA-44 + Ed25519; safe while either half holds"),
+    "mldsa-65": ("PQC", 95, "ML-DSA-65, NIST security category 3"),
+    "mldsa-87": ("PQC", 100, "ML-DSA-87, NIST security category 5"),
 }
 UNKNOWN_SCORE = ("UNKNOWN", None, "unrecognised key type; review manually")
 
 # Worst first. UNKNOWN sits just above BROKEN: it can't be vouched for.
-RATING_ORDER = ["BROKEN", "UNKNOWN", "ACCEPTABLE", "STRONG", "BEST"]
+RATING_ORDER = ["BROKEN", "UNKNOWN", "CLASSICAL", "PQC"]
 
 
 # --------------------------------------------------------------------------- #
@@ -427,8 +443,13 @@ def summarise(result, rules):
 
 
 def is_failing(row, fail_below):
-    """True if the member's weakest key scores below the threshold."""
-    return row["score"] is not None and row["score"] < fail_below
+    """True if any of the member's scorable keys scores below the threshold.
+
+    Checks every key rather than row["score"], which is None when the weakest
+    key is UNKNOWN, so an unknown key can't hide a failing classical one.
+    """
+    return any(k["score"] is not None and k["score"] < fail_below
+               for k in row["key_details"])
 
 
 def sort_rows(rows, by):
@@ -513,6 +534,8 @@ def print_summary(rows, out=None):
         no_keys = sum(1 for r in rows if r["rating"] is None and not r["error"])
         if no_keys:
             print("  {:<16} {:>5}".format("no keys", no_keys), file=out)
+        print("\nPQC-ready: {} of {} member(s) with keys.".format(
+            member_counts.get("PQC", 0), sum(member_counts.values())), file=out)
 
 
 # --------------------------------------------------------------------------- #
@@ -520,10 +543,12 @@ def print_summary(rows, out=None):
 # --------------------------------------------------------------------------- #
 
 def scoring_help():
-    lines = ["Safety scores (a member scores as their weakest key):"]
+    lines = ["Safety scores, assuming factoring (RSA) is broken, elliptic curves are not,",
+             "and post-quantum (PQC) keys are the destination",
+             "(a member scores as their weakest key):"]
     for family, (rating, score, reason) in sorted(KEY_SCORES.items(), key=lambda kv: kv[1][1]):
-        lines.append("  {:<11} {:>3}  {:<10}  {}".format(family, score, rating, reason))
-    lines.append("  {:<11} {:>3}  {:<10}  {}".format("other", "-", *UNKNOWN_SCORE[::2]))
+        lines.append("  {:<16} {:>3}  {:<10}  {}".format(family, score, rating, reason))
+    lines.append("  {:<16} {:>3}  {:<10}  {}".format("other", "-", *UNKNOWN_SCORE[::2]))
     return "\n".join(lines)
 
 
@@ -541,9 +566,10 @@ def build_parser():
     p.add_argument("-t", "--type", dest="types", action="append", default=[],
                    metavar="TYPE[:MINBITS]",
                    help="key type to flag; repeatable")
-    p.add_argument("--fail-below", type=int, default=1, metavar="SCORE",
-                   help="exit 1 if any member's weakest key scores below SCORE "
-                        "(default 1, i.e. any BROKEN key; 0 disables)")
+    p.add_argument("--fail-below", type=int, default=PASS_SCORE, metavar="SCORE",
+                   help="exit 1 if any member has a key scoring below SCORE "
+                        "(default %(default)s: only BROKEN keys fail; "
+                        "{}: anything not PQC fails; 0 disables)".format(PQC_MIN_SCORE))
     p.add_argument("--sort", choices=["user", "score"], default="user",
                    help="sort output by username or by score, worst first (default user)")
     p.add_argument("--token", help="GitHub token (default: $GITHUB_TOKEN, $GH_TOKEN, or `gh auth token`)")
@@ -623,7 +649,7 @@ def main(argv=None):
     if rules:
         print("{} member(s) with matching keys.".format(matched), file=sys.stderr)
     if args.fail_below > 0:
-        print("{} member(s) failing: weakest key scores below {}.".format(
+        print("{} member(s) failing: a key scores below {}.".format(
             failing, args.fail_below), file=sys.stderr)
     print("{} error(s).".format(errors), file=sys.stderr)
     if matched or failing:

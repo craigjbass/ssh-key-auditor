@@ -82,5 +82,17 @@
     "type": "User",
     "user_view_type": "public",
     "site_admin": false
+  },
+  {
+    "login": "trent",
+    "id": 1014,
+    "node_id": "MDQ6VXNlcjEw14",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1014?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/trent",
+    "html_url": "https://github.com/trent",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
   }
 ]

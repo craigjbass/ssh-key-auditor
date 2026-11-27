@@ -53,6 +53,10 @@ class ParseKeysTest(unittest.TestCase):
         k = self.one("sk-ssh-ed25519@openssh.com AAAA")
         self.assertEqual((k["family"], k["bits"]), ("sk-ed25519", 256))
 
+    def test_hybrid_mldsa(self):
+        k = self.one("ssh-mldsa44-ed25519@openssh.com AAAA")
+        self.assertEqual((k["family"], k["bits"]), ("mldsa44-ed25519", None))
+
     def test_mldsa_both_spellings(self):
         for wire, family in [("ssh-mldsa-65", "mldsa-65"), ("ssh-mldsa65", "mldsa-65"),
                              ("ssh-mldsa-87", "mldsa-87"), ("ssh-mldsa87", "mldsa-87")]:
@@ -141,22 +145,37 @@ class ScoringTest(unittest.TestCase):
         big = self.key("ssh-rsa " + base64.b64encode(blob).decode())
         self.assertEqual((big["bits"], big["rating"], big["score"]), (8192, "BROKEN", 0))
 
+    def rs(self, line):
+        k = self.key(line)
+        return k["rating"], k["score"]
+
     def test_key_scores(self):
-        self.assertEqual(self.key(DSA_1024)["rating"], "BROKEN")
-        self.assertEqual(self.key(ECDSA_384)["rating"], "ACCEPTABLE")
-        self.assertEqual(self.key(ED25519)["rating"], "STRONG")
-        self.assertEqual(self.key("sk-ssh-ed25519@openssh.com AAAA")["rating"], "BEST")
-        self.assertEqual(self.key("ssh-mldsa-65 AAAA")["score"], 90)
-        self.assertEqual(self.key("ssh-mldsa-87 AAAA")["score"], 95)
-        self.assertEqual(self.key("ssh-mldsa-87 AAAA")["rating"], "STRONG")
+        self.assertEqual(self.rs(DSA_1024), ("BROKEN", 0))
+        self.assertEqual(self.rs(ECDSA_384), ("CLASSICAL", 60))
+        self.assertEqual(self.rs(ED25519), ("CLASSICAL", 70))
+        self.assertEqual(self.rs("sk-ssh-ed25519@openssh.com AAAA"), ("CLASSICAL", 80))
+        self.assertEqual(self.rs("ssh-mldsa44-ed25519@openssh.com AAAA"), ("PQC", 90))
+        self.assertEqual(self.rs("ssh-mldsa-65 AAAA"), ("PQC", 95))
+        self.assertEqual(self.rs("ssh-mldsa-87 AAAA"), ("PQC", 100))
         unknown = self.key("ssh-future-thing AAAA")
         self.assertEqual((unknown["rating"], unknown["score"]), ("UNKNOWN", None))
+
+    def test_threat_model(self):
+        for family, (rating, score, _) in kf.KEY_SCORES.items():
+            # Factoring broken: RSA (and weak DSA) never pass.
+            self.assertEqual(score < kf.PASS_SCORE, family in ("rsa", "dsa"), family)
+            # Curves pass but never reach PQC; every ML-DSA key does.
+            is_pqc = family.startswith("mldsa")
+            self.assertEqual(rating == "PQC", is_pqc, family)
+            self.assertEqual(score >= kf.PQC_MIN_SCORE, is_pqc, family)
 
     def test_member_scored_by_weakest_key(self):
         r = self.row(ED25519, RSA_2048, "sk-ssh-ed25519@openssh.com AAAA")
         self.assertEqual((r["rating"], r["score"]), ("BROKEN", 0))
         r = self.row(ED25519, ECDSA_384)
-        self.assertEqual((r["rating"], r["score"]), ("ACCEPTABLE", 60))
+        self.assertEqual((r["rating"], r["score"]), ("CLASSICAL", 60))
+        r = self.row("ssh-mldsa-87 AAAA", ED25519)  # a classical key drags PQC down
+        self.assertEqual((r["rating"], r["score"]), ("CLASSICAL", 70))
 
     def test_unknown_outranks_good_but_not_broken(self):
         self.assertEqual(self.row(ED25519, "ssh-future-thing AAAA")["rating"], "UNKNOWN")
@@ -168,10 +187,19 @@ class ScoringTest(unittest.TestCase):
         self.assertFalse(kf.is_failing(r, 1))
 
     def test_fail_below(self):
-        self.assertTrue(kf.is_failing(self.row(RSA_2048), 1))
-        self.assertFalse(kf.is_failing(self.row(ECDSA_384), 1))
-        self.assertTrue(kf.is_failing(self.row(ECDSA_384), 70))
+        pqc = kf.PQC_MIN_SCORE
+        self.assertTrue(kf.is_failing(self.row(RSA_2048), kf.PASS_SCORE))
+        self.assertFalse(kf.is_failing(self.row(ECDSA_384), kf.PASS_SCORE))
+        self.assertTrue(kf.is_failing(self.row(ECDSA_384), pqc))
+        self.assertTrue(kf.is_failing(self.row("sk-ssh-ed25519@openssh.com AAAA"), pqc))
+        self.assertFalse(kf.is_failing(self.row("ssh-mldsa44-ed25519@openssh.com AAAA"), pqc))
         self.assertFalse(kf.is_failing(self.row(RSA_2048), 0))
+
+    def test_unknown_key_cannot_hide_failing_key(self):
+        r = self.row(ED25519, "ssh-future-thing AAAA")
+        self.assertEqual((r["rating"], r["score"]), ("UNKNOWN", None))
+        self.assertTrue(kf.is_failing(r, kf.PQC_MIN_SCORE))
+        self.assertFalse(kf.is_failing(self.row("ssh-future-thing AAAA"), kf.PQC_MIN_SCORE))
 
     def test_sort_by_score_worst_first(self):
         rows = [dict(self.row(ED25519), user="a"), dict(self.row(), user="b"),
