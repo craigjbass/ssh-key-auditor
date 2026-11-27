@@ -69,6 +69,14 @@ Sources: [GitHub docs: checking for existing SSH keys](https://docs.github.com/e
 
 DSA does not use integer factoring. DSA has a BROKEN rating because it is weak.
 
+> [!NOTE]
+> ECDSA keys in a Secure Enclave are as safe as Ed25519 keys. An example is a
+> key from [Secretive](https://github.com/maxgoedjen/secretive) on a Mac. The
+> Secure Enclave makes the nonce for each signature in hardware. Software ECDSA
+> keys with bad nonce generation are not safe. A repeated or weak nonce shows
+> the private key. The public key does not show where the private key is. Thus,
+> the tool gives all ECDSA keys a score of 60.
+
 **Two thresholds:**
 
 - **`--fail-below 1`** (default): Use this check now. Only BROKEN keys fail.
