@@ -65,15 +65,17 @@ CURVE_BITS = {b"nistp256": 256, b"nistp384": 384, b"nistp521": 521}
 #   * Post-quantum (PQC) signatures are the destination. Every classical key,
 #     curves included, would fall to Shor's algorithm on a large enough
 #     quantum computer, so only ML-DSA (FIPS 204) keys reach the top tier.
-# Curve keys pass by default; --fail-below PQC_MIN_SCORE checks PQC readiness.
-PASS_SCORE = 1
+# Known-broken keys score below assumed-broken ones; both fail by default.
+# Curve keys pass by default; --fail-below 1 fails only known-broken keys;
+# --fail-below PQC_MIN_SCORE checks PQC readiness.
+PASS_SCORE = 20
 PQC_MIN_SCORE = 90
 
 KEY_SCORES = {
     # Known broken.
     "dsa": ("BROKEN", 0, "1024-bit finite-field DSA; weak and removed from OpenSSH"),
     # Assumed broken by the threat model, no public break.
-    "rsa": ("ASSUMED-BROKEN", 0, "integer factoring assumed broken; no public break at 1024+ bits"),
+    "rsa": ("ASSUMED-BROKEN", 10, "integer factoring assumed broken; no public break at 1024+ bits"),
     # Classical curves: sound today, not the destination.
     "ecdsa": ("CLASSICAL", 60, "sound curve; NIST curve, leaks the key if nonces are reused"),
     "sk-ecdsa": ("CLASSICAL", 70, "sound curve; hardware-backed ECDSA"),
@@ -590,7 +592,8 @@ def build_parser():
                    help="key type to flag; repeatable")
     p.add_argument("--fail-below", type=int, default=PASS_SCORE, metavar="SCORE",
                    help="exit 1 if any member has a key scoring below SCORE "
-                        "(default %(default)s: only BROKEN and ASSUMED-BROKEN keys fail; "
+                        "(default %(default)s: BROKEN and ASSUMED-BROKEN keys fail; "
+                        "1: only BROKEN keys fail; "
                         "{}: anything not PQC fails; 0 disables)".format(PQC_MIN_SCORE))
     p.add_argument("--sort", choices=["user", "score"], default="user",
                    help="sort output by username or by score, worst first (default user)")

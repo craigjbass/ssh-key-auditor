@@ -40,7 +40,7 @@ their weakest key. This is because each key of a member gives access.
 |-------------------|------:|----------------|--------|---------------------------------------------------------------|
 | `rsa` < 1024 bits |     0 | BROKEN         | no     | OpenSSH does not accept it. 829-bit RSA was factored.         |
 | `dsa`             |     0 | BROKEN         | no²    | 1024-bit DSA is weak. OpenSSH removed it.                     |
-| `rsa`             |     0 | ASSUMED-BROKEN | yes¹   | Factoring is assumed broken. No public break at 1024+ bits.   |
+| `rsa`             |    10 | ASSUMED-BROKEN | yes¹   | Factoring is assumed broken. No public break at 1024+ bits.   |
 | `ecdsa`           |    60 | CLASSICAL      | yes    | Safe curve. A repeated nonce shows the private key.           |
 | `sk-ecdsa`        |    70 | CLASSICAL      | yes    | Safe curve. The private key stays in hardware.                |
 | `ed25519`         |    70 | CLASSICAL      | yes³   | Safe curve. Ed25519 has protection against incorrect use.     |
@@ -77,9 +77,8 @@ There are two broken ratings:
   this rating because of the threat model. This is true for RSA keys of 1024
   bits or more.
 
-The two ratings have a score of 0. Thus, the two ratings fail the default
-check. When the tool shows the worst members first, BROKEN is before
-ASSUMED-BROKEN.
+BROKEN keys have a score of 0. ASSUMED-BROKEN keys have a score of 10. Thus,
+BROKEN keys are worse. The two ratings fail the default check.
 
 > [!NOTE]
 > ECDSA keys in a Secure Enclave are as safe as Ed25519 keys. An example is a
@@ -89,11 +88,12 @@ ASSUMED-BROKEN.
 > the private key. The public key does not show where the private key is. Thus,
 > the tool gives all ECDSA keys a score of 60.
 
-**Two thresholds:**
+**Thresholds:**
 
-- **`--fail-below 1`** (default): Use this check now. Only BROKEN and
-  ASSUMED-BROKEN keys fail.
-  All curve keys pass.
+- **`--fail-below 20`** (default): Use this check now. BROKEN and
+  ASSUMED-BROKEN keys fail. All curve keys pass.
+- **`--fail-below 1`**: Only BROKEN keys fail. RSA keys of 1024 bits or more
+  pass.
 - **`--fail-below 90`**: Use this check for PQC readiness. All keys that are
   not PQC fail.
 
@@ -124,7 +124,7 @@ Each member also gets a status:
 
 | status    | meaning                                                          |
 |-----------|------------------------------------------------------------------|
-| `FAIL`    | A key has a score less than `--fail-below` (default 1).          |
+| `FAIL`    | A key has a score less than `--fail-below` (default 20).         |
 | `MATCH`   | A key has a type from a `-t` rule.                               |
 | `REVIEW`  | A key has an unknown type, and no key fails.                     |
 | `ok`      | None of the above conditions.                                    |

@@ -11,11 +11,11 @@ import ssh_key_auditor
 from tests.fake_github import FakeGitHub
 
 EXPECTED = {
-    # Default --fail-below 1: BROKEN and ASSUMED-BROKEN keys fail.
+    # Default --fail-below 20: BROKEN and ASSUMED-BROKEN keys fail.
     # user:    (rating,            score, status)
     "alice":   ("CLASSICAL",  70,    "ok"),       # ed25519
-    "bob":     ("ASSUMED-BROKEN", 0,  "FAIL"),     # rsa-4096 + ed25519: RSA assumed broken at any size
-    "carol":   ("ASSUMED-BROKEN", 0,  "FAIL"),     # rsa-2048
+    "bob":     ("ASSUMED-BROKEN", 10, "FAIL"),     # rsa-4096 + ed25519: RSA assumed broken at any size
+    "carol":   ("ASSUMED-BROKEN", 10, "FAIL"),     # rsa-2048
     "dave":    ("BROKEN",     0,     "FAIL"),     # dsa-1024
     "erin":    ("CLASSICAL",  60,    "ok"),       # ecdsa-256 + ecdsa-384
     "frank":   ("CLASSICAL",  80,    "ok"),       # sk-ed25519
@@ -97,7 +97,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         self.assertRegex(err, r"CLASSICAL\s+5\n")
         self.assertRegex(err, r"PQC\s+3\n")
         self.assertRegex(err, r"no keys\s+1\n")
-        self.assertIn("3 member(s) failing: a key scores below 1.", err)
+        self.assertIn("3 member(s) failing: a key scores below 20.", err)
         self.assertIn("PQC-ready: 3 of 12 member(s) with keys.", err)
         self.assertIn("1 error(s).", err)
 
@@ -142,6 +142,11 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(sorted(rows), ["bob", "carol", "dave"])
 
+    def test_known_broken_only_threshold(self):
+        code, rows, _ = self.run_json("--fail-below", "1", "--matches-only")
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(rows), ["dave"])
+
     def test_pqc_readiness_threshold(self):
         code, rows, _ = self.run_json("--fail-below", "90")
         self.assertEqual(code, 1)
@@ -174,7 +179,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, out, _ = self.run_cli("--format", "csv")
         rows = {r["user"]: r for r in csv.DictReader(io.StringIO(out))}
         self.assertEqual(len(rows), 14)
-        self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("0", "ASSUMED-BROKEN"))
+        self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("10", "ASSUMED-BROKEN"))
         self.assertEqual(rows["bob"]["keys"], "rsa-4096;ed25519-256")
 
 

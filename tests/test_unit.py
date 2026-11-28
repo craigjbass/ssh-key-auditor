@@ -143,12 +143,12 @@ class ScoringTest(unittest.TestCase):
 
     def test_every_rsa_size_is_assumed_broken(self):
         self.assertEqual((self.key(RSA_2048)["rating"], self.key(RSA_2048)["score"]),
-                         ("ASSUMED-BROKEN", 0))
+                         ("ASSUMED-BROKEN", 10))
         # Large RSA is still assumed broken.
         big = self.key(_rsa_line(8192))
         self.assertEqual((big["bits"], big["rating"], big["score"]),
-                         (8192, "ASSUMED-BROKEN", 0))
-        self.assertEqual(self.rs(_rsa_line(1024)), ("ASSUMED-BROKEN", 0))
+                         (8192, "ASSUMED-BROKEN", 10))
+        self.assertEqual(self.rs(_rsa_line(1024)), ("ASSUMED-BROKEN", 10))
 
     def test_small_rsa_is_known_broken(self):
         # Under 1024 bits: OpenSSH refuses it, and 829-bit RSA is publicly factored.
@@ -157,7 +157,11 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual((k["bits"], k["rating"], k["score"]), (bits, "BROKEN", 0))
 
     def test_rsa_of_unknown_size_is_assumed_broken(self):
-        self.assertEqual(self.rs("ssh-rsa AAAA"), ("ASSUMED-BROKEN", 0))
+        self.assertEqual(self.rs("ssh-rsa AAAA"), ("ASSUMED-BROKEN", 10))
+
+    def test_known_broken_scores_worse_than_assumed_broken(self):
+        self.assertLess(self.key(DSA_1024)["score"], self.key(RSA_2048)["score"])
+        self.assertLess(self.key(_rsa_line(768))["score"], self.key(RSA_2048)["score"])
 
     def test_known_broken_outranks_assumed_broken(self):
         r = self.row(RSA_2048, DSA_1024)
@@ -189,7 +193,7 @@ class ScoringTest(unittest.TestCase):
 
     def test_member_scored_by_weakest_key(self):
         r = self.row(ED25519, RSA_2048, "sk-ssh-ed25519@openssh.com AAAA")
-        self.assertEqual((r["rating"], r["score"]), ("ASSUMED-BROKEN", 0))
+        self.assertEqual((r["rating"], r["score"]), ("ASSUMED-BROKEN", 10))
         r = self.row(ED25519, ECDSA_384)
         self.assertEqual((r["rating"], r["score"]), ("CLASSICAL", 60))
         r = self.row("ssh-mldsa-87 AAAA", ED25519)  # a classical key drags PQC down
@@ -214,6 +218,9 @@ class ScoringTest(unittest.TestCase):
         self.assertTrue(kf.is_failing(self.row("sk-ssh-ed25519@openssh.com AAAA"), pqc))
         self.assertFalse(kf.is_failing(self.row("ssh-mldsa44-ed25519@openssh.com AAAA"), pqc))
         self.assertFalse(kf.is_failing(self.row(RSA_2048), 0))
+        # A threshold between the two broken scores fails only known-broken keys.
+        self.assertTrue(kf.is_failing(self.row(DSA_1024), 1))
+        self.assertFalse(kf.is_failing(self.row(RSA_2048), 1))
 
     def test_unknown_key_cannot_hide_failing_key(self):
         r = self.row(ED25519, "ssh-future-thing AAAA")
