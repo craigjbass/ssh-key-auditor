@@ -9,6 +9,7 @@ standard library. You do not need to install other software.
 > The scores use these three conditions:
 >
 > 1. **Integer factoring is broken.** Thus, RSA keys of all sizes are not safe.
+>    This is an assumption. Thus, these RSA keys get the rating ASSUMED-BROKEN.
 > 2. **Elliptic curves are not broken.** ECDSA, Ed25519, Ed448 and the hardware
 >    `sk-` keys are safe now. These keys pass.
 > 3. **Post-quantum (PQC) keys are the final step.** A large quantum computer
@@ -22,7 +23,7 @@ standard library. You do not need to install other software.
 > start the change now.
 
 ```sh
-./ssh_key_auditor.py my-org                          # Score all members. Exit code 1 if a key is BROKEN.
+./ssh_key_auditor.py my-org                          # Score all members. Exit code 1 if a key is BROKEN or ASSUMED-BROKEN.
 ./ssh_key_auditor.py my-org --sort score             # Show the worst members first.
 ./ssh_key_auditor.py my-org --matches-only           # Show only the members that fail.
 ./ssh_key_auditor.py my-org --fail-below 90          # PQC readiness: all keys that are not PQC fail.
@@ -35,19 +36,20 @@ standard library. You do not need to install other software.
 Each key gets a score from 0 to 100. The score of a member is the score of
 their weakest key. This is because each key of a member gives access.
 
-| family            | score | rating    | GitHub | reason                                                        |
-|-------------------|------:|-----------|--------|---------------------------------------------------------------|
-| `rsa`             |     0 | BROKEN    | yes¹   | Integer factoring is broken. This is true for all key sizes.  |
-| `dsa`             |     0 | BROKEN    | no²    | 1024-bit DSA is weak. OpenSSH removed it.                     |
-| `ecdsa`           |    60 | CLASSICAL | yes    | Safe curve. A repeated nonce shows the private key.           |
-| `sk-ecdsa`        |    70 | CLASSICAL | yes    | Safe curve. The private key stays in hardware.                |
-| `ed25519`         |    70 | CLASSICAL | yes³   | Safe curve. Ed25519 has protection against incorrect use.     |
-| `ed448`           |    75 | CLASSICAL | no     | Safe curve. The security level is higher than Ed25519.        |
-| `sk-ed25519`      |    80 | CLASSICAL | yes    | Safe curve in hardware. The best key that GitHub accepts now. |
-| `mldsa44-ed25519` |    90 | PQC       | no     | ML-DSA-44 and Ed25519 together. Safe if one of the two holds. |
-| `mldsa-65`        |    95 | PQC       | no     | ML-DSA-65. NIST security category 3.                          |
-| `mldsa-87`        |   100 | PQC       | no     | ML-DSA-87. NIST security category 5.                          |
-| other             |     - | UNKNOWN   | -      | Unknown key type. The status is `REVIEW`. Do a manual check.  |
+| family            | score | rating         | GitHub | reason                                                        |
+|-------------------|------:|----------------|--------|---------------------------------------------------------------|
+| `rsa` < 1024 bits |     0 | BROKEN         | no     | OpenSSH does not accept it. 829-bit RSA was factored.         |
+| `dsa`             |     0 | BROKEN         | no²    | 1024-bit DSA is weak. OpenSSH removed it.                     |
+| `rsa`             |     0 | ASSUMED-BROKEN | yes¹   | Factoring is assumed broken. No public break at 1024+ bits.   |
+| `ecdsa`           |    60 | CLASSICAL      | yes    | Safe curve. A repeated nonce shows the private key.           |
+| `sk-ecdsa`        |    70 | CLASSICAL      | yes    | Safe curve. The private key stays in hardware.                |
+| `ed25519`         |    70 | CLASSICAL      | yes³   | Safe curve. Ed25519 has protection against incorrect use.     |
+| `ed448`           |    75 | CLASSICAL      | no     | Safe curve. The security level is higher than Ed25519.        |
+| `sk-ed25519`      |    80 | CLASSICAL      | yes    | Safe curve in hardware. The best key that GitHub accepts now. |
+| `mldsa44-ed25519` |    90 | PQC            | no     | ML-DSA-44 and Ed25519 together. Safe if one of the two holds. |
+| `mldsa-65`        |    95 | PQC            | no     | ML-DSA-65. NIST security category 3.                          |
+| `mldsa-87`        |   100 | PQC            | no     | ML-DSA-87. NIST security category 5.                          |
+| other             |     - | UNKNOWN        | -      | Unknown key type. The status is `REVIEW`. Do a manual check.  |
 
 The GitHub column shows if github.com accepts the key type for login. This
 information is correct at November 2026.
@@ -67,7 +69,17 @@ Sources: [GitHub docs: checking for existing SSH keys](https://docs.github.com/e
 [Git protocol security, 2021](https://github.blog/security/application-security/improving-git-protocol-security-github/),
 [security keys for SSH](https://github.blog/engineering/platform-security/security-keys-supported-ssh-git-operations/).
 
-DSA does not use integer factoring. DSA has a BROKEN rating because it is weak.
+There are two broken ratings:
+
+- **BROKEN:** The key is known to be weak, or OpenSSH does not accept it. This
+  is true for DSA and for RSA keys that are smaller than 1024 bits.
+- **ASSUMED-BROKEN:** There is no public attack on the key. The tool gives
+  this rating because of the threat model. This is true for RSA keys of 1024
+  bits or more.
+
+The two ratings have a score of 0. Thus, the two ratings fail the default
+check. When the tool shows the worst members first, BROKEN is before
+ASSUMED-BROKEN.
 
 > [!NOTE]
 > ECDSA keys in a Secure Enclave are as safe as Ed25519 keys. An example is a
@@ -79,7 +91,8 @@ DSA does not use integer factoring. DSA has a BROKEN rating because it is weak.
 
 **Two thresholds:**
 
-- **`--fail-below 1`** (default): Use this check now. Only BROKEN keys fail.
+- **`--fail-below 1`** (default): Use this check now. Only BROKEN and
+  ASSUMED-BROKEN keys fail.
   All curve keys pass.
 - **`--fail-below 90`**: Use this check for PQC readiness. All keys that are
   not PQC fail.
@@ -111,7 +124,7 @@ Each member also gets a status:
 
 | status    | meaning                                                          |
 |-----------|------------------------------------------------------------------|
-| `FAIL`    | A key has a score less than `--fail-below` (default 1: BROKEN).  |
+| `FAIL`    | A key has a score less than `--fail-below` (default 1).          |
 | `MATCH`   | A key has a type from a `-t` rule.                               |
 | `REVIEW`  | A key has an unknown type, and no key fails.                     |
 | `ok`      | None of the above conditions.                                    |

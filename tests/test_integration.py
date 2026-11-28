@@ -11,11 +11,11 @@ import ssh_key_auditor
 from tests.fake_github import FakeGitHub
 
 EXPECTED = {
-    # Default --fail-below 1: only BROKEN (factoring-based / weak) keys fail.
-    # user:    (rating,       score, status)
+    # Default --fail-below 1: BROKEN and ASSUMED-BROKEN keys fail.
+    # user:    (rating,            score, status)
     "alice":   ("CLASSICAL",  70,    "ok"),       # ed25519
-    "bob":     ("BROKEN",     0,     "FAIL"),     # rsa-4096 + ed25519: RSA broken at any size
-    "carol":   ("BROKEN",     0,     "FAIL"),     # rsa-2048
+    "bob":     ("ASSUMED-BROKEN", 0,  "FAIL"),     # rsa-4096 + ed25519: RSA assumed broken at any size
+    "carol":   ("ASSUMED-BROKEN", 0,  "FAIL"),     # rsa-2048
     "dave":    ("BROKEN",     0,     "FAIL"),     # dsa-1024
     "erin":    ("CLASSICAL",  60,    "ok"),       # ecdsa-256 + ecdsa-384
     "frank":   ("CLASSICAL",  80,    "ok"),       # sk-ed25519
@@ -92,7 +92,8 @@ class CliAgainstFakeGitHub(unittest.TestCase):
     def test_summary_on_stderr(self):
         _, _, err = self.run_cli()
         self.assertIn("Auditing 14 members of 'acme'", err)
-        self.assertRegex(err, r"BROKEN\s+3\n")
+        self.assertRegex(err, r"\n  BROKEN\s+1\n")
+        self.assertRegex(err, r"ASSUMED-BROKEN\s+2\n")
         self.assertRegex(err, r"CLASSICAL\s+5\n")
         self.assertRegex(err, r"PQC\s+3\n")
         self.assertRegex(err, r"no keys\s+1\n")
@@ -164,7 +165,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
     def test_table_sorted_by_score(self):
         _, out, _ = self.run_cli("--sort", "score")
         users = [line.split()[0] for line in out.splitlines()[2:]]
-        self.assertEqual(users, ["bob", "carol", "dave", "ivan", "erin", "mallory",
+        self.assertEqual(users, ["dave", "bob", "carol", "ivan", "erin", "mallory",
                                  "alice", "grace", "frank", "trent", "oscar",
                                  "peggy", "heidi", "judy"])
         self.assertIn("ERROR (HTTP 404)", out)
@@ -173,7 +174,7 @@ class CliAgainstFakeGitHub(unittest.TestCase):
         _, out, _ = self.run_cli("--format", "csv")
         rows = {r["user"]: r for r in csv.DictReader(io.StringIO(out))}
         self.assertEqual(len(rows), 14)
-        self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("0", "BROKEN"))
+        self.assertEqual((rows["bob"]["score"], rows["bob"]["rating"]), ("0", "ASSUMED-BROKEN"))
         self.assertEqual(rows["bob"]["keys"], "rsa-4096;ed25519-256")
 
 

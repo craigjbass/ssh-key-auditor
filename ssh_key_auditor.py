@@ -56,7 +56,11 @@ CURVE_BITS = {b"nistp256": 256, b"nistp384": 384, b"nistp521": 521}
 # Safety score (0-100) per key family. A member's score is their weakest key,
 # since any one of their keys grants access.
 # Threat model this tool scores against:
-#   * Integer factoring is broken, so RSA is broken at any key size.
+#   * Integer factoring is assumed broken, so RSA is ASSUMED-BROKEN at any key
+#     size. No public attack breaks RSA of 1024 bits or more today; that rating
+#     is the premise, not a demonstrated break.
+#   * BROKEN is for keys known to be broken or refused by OpenSSH: DSA, and RSA
+#     under 1024 bits (829-bit RSA has been factored publicly).
 #   * Elliptic curves are not broken: curve keys are sound today.
 #   * Post-quantum (PQC) signatures are the destination. Every classical key,
 #     curves included, would fall to Shor's algorithm on a large enough
@@ -66,9 +70,10 @@ PASS_SCORE = 1
 PQC_MIN_SCORE = 90
 
 KEY_SCORES = {
-    # Broken.
-    "rsa": ("BROKEN", 0, "integer factoring assumed broken; any RSA size"),
+    # Known broken.
     "dsa": ("BROKEN", 0, "1024-bit finite-field DSA; weak and removed from OpenSSH"),
+    # Assumed broken by the threat model, no public break.
+    "rsa": ("ASSUMED-BROKEN", 0, "integer factoring assumed broken; no public break at 1024+ bits"),
     # Classical curves: sound today, not the destination.
     "ecdsa": ("CLASSICAL", 60, "sound curve; NIST curve, leaks the key if nonces are reused"),
     "sk-ecdsa": ("CLASSICAL", 70, "sound curve; hardware-backed ECDSA"),
@@ -82,8 +87,13 @@ KEY_SCORES = {
 }
 UNKNOWN_SCORE = ("UNKNOWN", None, "unrecognised key type; review manually")
 
-# Worst first. UNKNOWN sits just above BROKEN: it can't be vouched for.
-RATING_ORDER = ["BROKEN", "UNKNOWN", "CLASSICAL", "PQC"]
+# RSA below this size is known broken, not only assumed broken.
+RSA_MIN_BITS = 1024
+SMALL_RSA_SCORE = ("BROKEN", 0, "RSA under {} bits; OpenSSH refuses it, "
+                                "829-bit RSA factored publicly".format(RSA_MIN_BITS))
+
+# Worst first. UNKNOWN sits just above the broken ratings: it can't be vouched for.
+RATING_ORDER = ["BROKEN", "ASSUMED-BROKEN", "UNKNOWN", "CLASSICAL", "PQC"]
 
 
 # --------------------------------------------------------------------------- #
@@ -130,6 +140,13 @@ def key_bits(key_type, b64_blob):
     return None
 
 
+def score_key(family, bits):
+    """(rating, score, reason) for a key family and size in bits (None if unknown)."""
+    if family == "rsa" and bits is not None and bits < RSA_MIN_BITS:
+        return SMALL_RSA_SCORE
+    return KEY_SCORES.get(family, UNKNOWN_SCORE)
+
+
 def parse_keys(text):
     """Parse a .keys response into a list of key dicts with type, size and safety score."""
     keys = []
@@ -139,11 +156,12 @@ def parse_keys(text):
             continue
         key_type, blob = parts[0], parts[1]
         family = family_of(key_type)
-        rating, score, reason = KEY_SCORES.get(family, UNKNOWN_SCORE)
+        bits = key_bits(key_type, blob)
+        rating, score, reason = score_key(family, bits)
         keys.append({
             "type": key_type,
             "family": family,
-            "bits": key_bits(key_type, blob),
+            "bits": bits,
             "rating": rating,
             "score": score,
             "reason": reason,
@@ -546,9 +564,13 @@ def scoring_help():
     lines = ["Safety scores, assuming factoring (RSA) is broken, elliptic curves are not,",
              "and post-quantum (PQC) keys are the destination",
              "(a member scores as their weakest key):"]
-    for family, (rating, score, reason) in sorted(KEY_SCORES.items(), key=lambda kv: kv[1][1]):
-        lines.append("  {:<16} {:>3}  {:<10}  {}".format(family, score, rating, reason))
-    lines.append("  {:<16} {:>3}  {:<10}  {}".format("other", "-", *UNKNOWN_SCORE[::2]))
+    rows = [("rsa <{}".format(RSA_MIN_BITS),) + SMALL_RSA_SCORE]
+    rows += [(family,) + entry for family, entry in KEY_SCORES.items()]
+    rows.sort(key=lambda r: (r[2], RATING_ORDER.index(r[1])))
+    rows.append(("other",) + UNKNOWN_SCORE)
+    for family, rating, score, reason in rows:
+        lines.append("  {:<16} {:>3}  {:<14}  {}".format(
+            family, fmt_score(score), rating, reason))
     return "\n".join(lines)
 
 
@@ -568,7 +590,7 @@ def build_parser():
                    help="key type to flag; repeatable")
     p.add_argument("--fail-below", type=int, default=PASS_SCORE, metavar="SCORE",
                    help="exit 1 if any member has a key scoring below SCORE "
-                        "(default %(default)s: only BROKEN keys fail; "
+                        "(default %(default)s: only BROKEN and ASSUMED-BROKEN keys fail; "
                         "{}: anything not PQC fails; 0 disables)".format(PQC_MIN_SCORE))
     p.add_argument("--sort", choices=["user", "score"], default="user",
                    help="sort output by username or by score, worst first (default user)")

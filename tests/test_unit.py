@@ -26,6 +26,13 @@ def _dsa_line(p_bits=1024):
 DSA_1024 = _dsa_line()
 
 
+def _rsa_line(n_bits):
+    n = (1 << (n_bits - 1)) | 1
+    blob = _ssh_string(b"ssh-rsa") + _ssh_string(b"\x01\x00\x01") + _ssh_string(
+        n.to_bytes(n_bits // 8 + 1, "big"))
+    return "ssh-rsa " + base64.b64encode(blob).decode()
+
+
 class ParseKeysTest(unittest.TestCase):
     def one(self, line):
         keys = kf.parse_keys(line)
@@ -134,16 +141,27 @@ class ScoringTest(unittest.TestCase):
         return kf.summarise({"user": "u", "keys": kf.parse_keys("\n".join(lines)),
                              "error": None}, [])
 
-    def test_every_rsa_size_is_broken(self):
+    def test_every_rsa_size_is_assumed_broken(self):
         self.assertEqual((self.key(RSA_2048)["rating"], self.key(RSA_2048)["score"]),
-                         ("BROKEN", 0))
-        # Large RSA is still broken.
-        import struct as st
-        n = (1 << 8191) | 1
-        blob = b"".join(st.pack(">I", len(b)) + b for b in
-                        (b"ssh-rsa", b"\x01\x00\x01", n.to_bytes(1025, "big")))
-        big = self.key("ssh-rsa " + base64.b64encode(blob).decode())
-        self.assertEqual((big["bits"], big["rating"], big["score"]), (8192, "BROKEN", 0))
+                         ("ASSUMED-BROKEN", 0))
+        # Large RSA is still assumed broken.
+        big = self.key(_rsa_line(8192))
+        self.assertEqual((big["bits"], big["rating"], big["score"]),
+                         (8192, "ASSUMED-BROKEN", 0))
+        self.assertEqual(self.rs(_rsa_line(1024)), ("ASSUMED-BROKEN", 0))
+
+    def test_small_rsa_is_known_broken(self):
+        # Under 1024 bits: OpenSSH refuses it, and 829-bit RSA is publicly factored.
+        for bits in (512, 768, 1023):
+            k = self.key(_rsa_line(bits))
+            self.assertEqual((k["bits"], k["rating"], k["score"]), (bits, "BROKEN", 0))
+
+    def test_rsa_of_unknown_size_is_assumed_broken(self):
+        self.assertEqual(self.rs("ssh-rsa AAAA"), ("ASSUMED-BROKEN", 0))
+
+    def test_known_broken_outranks_assumed_broken(self):
+        r = self.row(RSA_2048, DSA_1024)
+        self.assertEqual((r["rating"], r["score"]), ("BROKEN", 0))
 
     def rs(self, line):
         k = self.key(line)
@@ -171,7 +189,7 @@ class ScoringTest(unittest.TestCase):
 
     def test_member_scored_by_weakest_key(self):
         r = self.row(ED25519, RSA_2048, "sk-ssh-ed25519@openssh.com AAAA")
-        self.assertEqual((r["rating"], r["score"]), ("BROKEN", 0))
+        self.assertEqual((r["rating"], r["score"]), ("ASSUMED-BROKEN", 0))
         r = self.row(ED25519, ECDSA_384)
         self.assertEqual((r["rating"], r["score"]), ("CLASSICAL", 60))
         r = self.row("ssh-mldsa-87 AAAA", ED25519)  # a classical key drags PQC down
@@ -179,7 +197,9 @@ class ScoringTest(unittest.TestCase):
 
     def test_unknown_outranks_good_but_not_broken(self):
         self.assertEqual(self.row(ED25519, "ssh-future-thing AAAA")["rating"], "UNKNOWN")
-        self.assertEqual(self.row(RSA_2048, "ssh-future-thing AAAA")["rating"], "BROKEN")
+        self.assertEqual(self.row(RSA_2048, "ssh-future-thing AAAA")["rating"],
+                         "ASSUMED-BROKEN")
+        self.assertEqual(self.row(DSA_1024, "ssh-future-thing AAAA")["rating"], "BROKEN")
 
     def test_no_keys(self):
         r = self.row()
